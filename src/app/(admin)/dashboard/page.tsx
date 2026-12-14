@@ -41,10 +41,12 @@ import {
   PlusCircle
 } from 'lucide-react'
 import { getBusinessShiftRange } from '@/lib/date-utils'
+import { getTableDisplayName, getTablePrintPayload } from '@/lib/table-utils'
 
 interface TableData {
   id: string
   number: number
+  label?: string | null
   capacity: number
   status: 'available' | 'occupied' | 'billing'
 }
@@ -148,10 +150,12 @@ export default function OperationalFloorDashboard() {
   // Table Management Modals (Floor-level Add / Edit)
   const [isAddTableOpen, setIsAddTableOpen] = useState(false)
   const [newTableNumber, setNewTableNumber] = useState<string>('')
+  const [newTableLabel, setNewTableLabel] = useState<string>('')
   const [newTableCapacity, setNewTableCapacity] = useState<number>(4)
   const [tableModalSaving, setTableModalSaving] = useState(false)
 
   const [editingTable, setEditingTable] = useState<TableData | null>(null)
+  const [editTableLabel, setEditTableLabel] = useState<string>('')
   const [editTableCapacity, setEditTableCapacity] = useState<number>(4)
 
   // Mobile KOT Queue Bottom Sheet
@@ -168,7 +172,7 @@ export default function OperationalFloorDashboard() {
       // A. Tables
       const { data: tablesData } = await supabase
         .from('tables')
-        .select('id, number, capacity, status')
+        .select('id, number, label, capacity, status')
         .eq('restaurant_id', restaurantId)
         .order('number', { ascending: true })
 
@@ -471,11 +475,11 @@ export default function OperationalFloorDashboard() {
         }
 
         if (matched.length > 0) {
+          const tablePrint = getTablePrintPayload(selectedTable)
           const kotPayload = {
             type: 'KOT',
             restaurantName,
-            tableName: 'Table',
-            tableNumber: String(selectedTable.number),
+            ...tablePrint,
             captainName: profile.name || 'Floor Admin',
             kotNumber: `KOT-${newOrder.id.substring(0, 5).toUpperCase()}`,
             orderId: newOrder.id,
@@ -620,11 +624,11 @@ export default function OperationalFloorDashboard() {
       const { data: rData } = await supabase.from('restaurants').select('name').eq('id', profile.restaurant_id).single()
       if (rData?.name) restaurantName = rData.name
 
+      const tablePrint = getTablePrintPayload(selectedTable)
       const billPayload = {
         type: 'BILL',
         restaurantName,
-        tableName: 'Table',
-        tableNumber: String(selectedTable.number),
+        ...tablePrint,
         captainName: profile.name || 'Floor Admin',
         billNumber: `INV-${Date.now().toString().slice(-4)}`,
         timestamp: new Date().toISOString(),
@@ -713,12 +717,14 @@ export default function OperationalFloorDashboard() {
 
     setTableModalSaving(true)
     try {
+      const trimmedLabel = newTableLabel.trim() || null
       const { error } = await supabase
         .from('tables')
         .insert({
           restaurant_id: restaurantId,
           number: num,
           table_number: String(num),
+          label: trimmedLabel,
           capacity: Number(newTableCapacity) || 4,
           status: 'available',
           is_active: true
@@ -726,10 +732,11 @@ export default function OperationalFloorDashboard() {
 
       if (error) throw error
 
-      setActionSuccessMsg(`Table T${num} created successfully!`)
+      setActionSuccessMsg(`${trimmedLabel || `Table T${num}`} created successfully!`)
       setTimeout(() => setActionSuccessMsg(null), 3000)
       setIsAddTableOpen(false)
       setNewTableNumber('')
+      setNewTableLabel('')
       setNewTableCapacity(4)
       loadDashboardData(true)
     } catch (err: any) {
@@ -745,16 +752,18 @@ export default function OperationalFloorDashboard() {
 
     setTableModalSaving(true)
     try {
+      const trimmedLabel = editTableLabel.trim() || null
       const { error } = await supabase
         .from('tables')
         .update({
+          label: trimmedLabel,
           capacity: Number(editTableCapacity) || 4
         })
         .eq('id', editingTable.id)
 
       if (error) throw error
 
-      setActionSuccessMsg(`Table T${editingTable.number} updated!`)
+      setActionSuccessMsg(`${trimmedLabel || `Table T${editingTable.number}`} updated!`)
       setTimeout(() => setActionSuccessMsg(null), 3000)
       setEditingTable(null)
       loadDashboardData(true)
@@ -971,8 +980,8 @@ export default function OperationalFloorDashboard() {
                       <div className="flex items-center gap-1.5">
                         <span className={`w-2 h-2 rounded-full ${isOccupied ? 'bg-orange-500 animate-pulse' : isBilling ? 'bg-blue-500 animate-pulse' : 'bg-emerald-500'
                           }`} />
-                        <span className="text-sm font-black text-zinc-900 dark:text-white leading-none">
-                          T{t.number}
+                        <span className="text-sm font-black text-zinc-900 dark:text-white leading-none truncate max-w-[90px]">
+                          {getTableDisplayName(t)}
                         </span>
                       </div>
                       <span className="text-[10px] font-bold text-zinc-400 flex items-center gap-0.5">
@@ -1047,9 +1056,9 @@ export default function OperationalFloorDashboard() {
                         <span className="font-black text-zinc-900 dark:text-white">
                           {payload.kotNumber || payload.billNumber || payload.type || 'PRINT'}
                         </span>
-                        {payload.tableNumber && (
+                        {(payload.tableNumber || (payload.tableName && payload.tableName !== 'Table')) && (
                           <span className="text-[10px] font-bold text-amber-600 bg-amber-500/10 px-1.5 rounded">
-                            T{payload.tableNumber}
+                            {payload.tableNumber ? `T${payload.tableNumber}` : payload.tableName}
                           </span>
                         )}
                       </div>
@@ -1121,12 +1130,12 @@ export default function OperationalFloorDashboard() {
                     <ChevronLeft className="w-4 h-4" />
                   </button>
 
-                  <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black text-xs shadow-xs">
-                    T{selectedTable.number}
+                  <div className="min-w-8 h-8 px-1.5 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black text-xs shadow-xs">
+                    {getTableDisplayName(selectedTable)}
                   </div>
                   <div>
                     <h3 className="text-xs sm:text-sm font-black text-zinc-900 dark:text-white leading-tight">
-                      Table T{selectedTable.number}
+                      {selectedTable.label?.trim() || `Table T${selectedTable.number}`}
                     </h3>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className={`text-[9px] font-black uppercase tracking-wider ${selectedTable.status === 'occupied' ? 'text-orange-600' : selectedTable.status === 'billing' ? 'text-blue-600' : 'text-emerald-600'
@@ -1144,10 +1153,11 @@ export default function OperationalFloorDashboard() {
                   <button
                     onClick={() => {
                       setEditingTable(selectedTable)
+                      setEditTableLabel(selectedTable.label || '')
                       setEditTableCapacity(selectedTable.capacity)
                     }}
                     className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                    title={`Edit Table T${selectedTable.number} Settings`}
+                    title={`Edit ${getTableDisplayName(selectedTable)} Settings`}
                   >
                     <Settings className="w-3.5 h-3.5" />
                   </button>
@@ -1190,7 +1200,7 @@ export default function OperationalFloorDashboard() {
                   <div className="py-8 text-center space-y-2">
                     <Coffee className="w-7 h-7 mx-auto text-zinc-300 dark:text-zinc-700" />
                     <div>
-                      <p className="text-xs font-bold text-zinc-500">No active items on T{selectedTable.number}</p>
+                      <p className="text-xs font-bold text-zinc-500">No active items on {getTableDisplayName(selectedTable)}</p>
                       <p className="text-[10px] text-zinc-400 mt-0.5">Click &ldquo;+ Add Items&rdquo; to place an order</p>
                     </div>
                   </div>
@@ -1357,7 +1367,7 @@ export default function OperationalFloorDashboard() {
                     className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 transition-all cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Place New Order for T{selectedTable.number}
+                    Place New Order for {getTableDisplayName(selectedTable)}
                   </button>
                 )}
               </div>
@@ -1388,12 +1398,12 @@ export default function OperationalFloorDashboard() {
             {/* Modal Header */}
             <div className="p-3 sm:p-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-zinc-50/50 dark:bg-zinc-950/30">
               <div className="flex items-center gap-2.5 sm:gap-3">
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black text-xs sm:text-sm">
-                  T{selectedTable.number}
+                <div className="min-w-8 sm:min-w-9 h-8 sm:h-9 px-2 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black text-xs sm:text-sm">
+                  {getTableDisplayName(selectedTable)}
                 </div>
                 <div>
                   <h3 className="text-xs sm:text-sm font-black text-zinc-900 dark:text-white leading-tight">
-                    Add Items to Table T{selectedTable.number}
+                    Add Items to {selectedTable.label?.trim() || `Table T${selectedTable.number}`}
                   </h3>
                   <span className="text-[10px] text-zinc-400 font-bold">Fast POS Ordering</span>
                 </div>
@@ -1641,6 +1651,20 @@ export default function OperationalFloorDashboard() {
 
               <div>
                 <label className="text-[10px] font-black uppercase text-zinc-400 block mb-1.5">
+                  Custom Name / Label (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={newTableLabel}
+                  onChange={(e) => setNewTableLabel(e.target.value)}
+                  placeholder="e.g. VIP 1, Garden 3, Bar Counter"
+                  className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-sm font-bold text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black uppercase text-zinc-400 block mb-1.5">
                   Seating Capacity (Guests)
                 </label>
                 <div className="grid grid-cols-4 gap-2">
@@ -1694,7 +1718,7 @@ export default function OperationalFloorDashboard() {
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <Settings className="w-4 h-4 text-amber-500" />
-                <h3 className="text-sm font-black text-zinc-900 dark:text-white">Table T{editingTable.number} Settings</h3>
+                <h3 className="text-sm font-black text-zinc-900 dark:text-white">{getTableDisplayName(editingTable)} Settings</h3>
               </div>
               <button
                 onClick={() => setEditingTable(null)}
@@ -1705,6 +1729,20 @@ export default function OperationalFloorDashboard() {
             </div>
 
             <form onSubmit={handleUpdateTable} className="pt-4 space-y-4">
+              <div>
+                <label className="text-[10px] font-black uppercase text-zinc-400 block mb-1.5">
+                  Table Name / Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={editTableLabel}
+                  onChange={(e) => setEditTableLabel(e.target.value)}
+                  placeholder={`Default (T${editingTable.number})`}
+                  className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-sm font-bold text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
               <div>
                 <label className="text-[10px] font-black uppercase text-zinc-400 block mb-1.5">
                   Update Seating Capacity
@@ -1820,9 +1858,9 @@ export default function OperationalFloorDashboard() {
                           <span className="font-black text-zinc-900 dark:text-white">
                             {payload.kotNumber || payload.billNumber || payload.type || 'PRINT'}
                           </span>
-                          {payload.tableNumber && (
+                          {(payload.tableNumber || (payload.tableName && payload.tableName !== 'Table')) && (
                             <span className="text-[10px] font-bold text-amber-600 bg-amber-500/10 px-1.5 py-0.5 rounded">
-                              T{payload.tableNumber}
+                              {payload.tableNumber ? `T${payload.tableNumber}` : payload.tableName}
                             </span>
                           )}
                         </div>

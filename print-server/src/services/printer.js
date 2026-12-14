@@ -189,7 +189,10 @@ function renderKOT(printer, payload) {
   printer.setTextDoubleHeight();
   printer.setTextDoubleWidth();
   printer.printBoldTrue();
-  printer.println(`${tableName.toUpperCase()} - ${tableNumber}`);
+  const tableHeader = tableNumber
+    ? `${tableName.toUpperCase()} - ${tableNumber}`
+    : tableName.toUpperCase();
+  printer.println(tableHeader);
   printer.setTextNormal();
   printer.printBoldFalse();
   printer.newLine();
@@ -361,7 +364,8 @@ function renderBill(printer, payload) {
   printer.setTextDoubleWidth();
   printer.printBoldTrue();
   const paxStr = capacity ? ` (Pax - ${capacity})` : '';
-  printer.println(`${tableName === 'Table' ? 'H' : tableName}${tableNumber}${paxStr}`);
+  const billTablePrefix = tableName === 'Table' ? 'H' : tableName;
+  printer.println(`${billTablePrefix}${tableNumber}${paxStr}`);
   printer.setTextNormal();
   printer.printBoldFalse();
   printer.newLine();

@@ -24,10 +24,12 @@ import {
   Percent
 } from 'lucide-react'
 import Link from 'next/link'
+import { getTablePrintPayload } from '@/lib/table-utils'
 
 interface Table {
   id: string
   number: number
+  label?: string | null
   capacity: number
   status: 'available' | 'occupied' | 'billing'
 }
@@ -121,7 +123,7 @@ function OrderPageContent() {
     try {
       const { data: tableData, error: tableError } = await supabase
         .from('tables')
-        .select('id, number, capacity, status')
+        .select('id, number, label, capacity, status')
         .eq('id', tableId)
         .single()
 
@@ -510,11 +512,11 @@ function OrderPageContent() {
           continue
         }
 
+        const tablePrint = getTablePrintPayload(table)
         const kotPayload = {
           type: 'KOT',
           restaurantName,
-          tableName: 'Table',
-          tableNumber: String(table.number),
+          ...tablePrint,
           captainName: profile.name || 'Captain',
           kotNumber: `KOT-${newOrder.id.substring(0, 5).toUpperCase()}`,
           orderId: newOrder.id,

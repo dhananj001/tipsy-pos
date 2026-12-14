@@ -23,14 +23,17 @@ import {
   Printer,
   Clock,
   FileText,
-  Flame
+  Flame,
+  Edit2
 } from 'lucide-react'
+import { getTableDisplayName, getTablePrintPayload } from '@/lib/table-utils'
 
 // Interfaces
 interface Table {
   id: string
   restaurant_id: string
   number: number
+  label?: string | null
   capacity: number
   status: 'available' | 'occupied' | 'billing'
   created_at: string
@@ -73,6 +76,30 @@ export default function TablesPage() {
   const [syncing, setSyncing] = useState(false)
   const [selectedTable, setSelectedTable] = useState<Table | null>(null)
   const [updatingTableId, setUpdatingTableId] = useState<string | null>(null)
+  const [renamingTable, setRenamingTable] = useState<{ id: string; number: number; label: string } | null>(null)
+  const [savingTableLabel, setSavingTableLabel] = useState(false)
+
+  const handleRenameTable = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!renamingTable) return
+    setSavingTableLabel(true)
+    try {
+      const trimmedLabel = renamingTable.label.trim() || null
+      const { error: updateErr } = await supabase
+        .from('tables')
+        .update({ label: trimmedLabel })
+        .eq('id', renamingTable.id)
+      if (updateErr) throw updateErr
+
+      setTables(prev => prev.map(t => (t.id === renamingTable.id ? { ...t, label: trimmedLabel } : t)))
+      setSelectedTable(prev => (prev && prev.id === renamingTable.id ? { ...prev, label: trimmedLabel } : prev))
+      setRenamingTable(null)
+    } catch (err: any) {
+      alert(`Failed to rename table: ${err.message}`)
+    } finally {
+      setSavingTableLabel(false)
+    }
+  }
 
   // --- Billing & Checkout States ---
   const [activeOrders, setActiveOrders] = useState<any[]>([])
@@ -605,7 +632,9 @@ export default function TablesPage() {
             const type = newJob.payload?.type || 'PRINT'
             const status = newJob.status
             const errorMsg = newJob.error_message
-            const tableNo = newJob.payload?.tableNumber || ''
+            const tableNo = newJob.payload?.tableNumber
+              ? `T${newJob.payload.tableNumber}`
+              : (newJob.payload?.tableName && newJob.payload.tableName !== 'Table' ? newJob.payload.tableName : '')
 
             // Update live printReport if matching job exists
             setPrintReport(prev => {
@@ -783,11 +812,11 @@ export default function TablesPage() {
 
         if (matchedPrinters.length === 0) continue
 
+        const tablePrint = getTablePrintPayload(selectedTable)
         const kotPayload = {
           type: 'KOT',
           restaurantName,
-          tableName: 'Table',
-          tableNumber: String(selectedTable.number),
+          ...tablePrint,
           captainName: profile.name || 'Captain',
           kotNumber: `KOT-${newOrder.id.substring(0, 5).toUpperCase()}`,
           orderId: newOrder.id,
@@ -829,12 +858,13 @@ export default function TablesPage() {
       setViewMode('tables')
       setSelectedTable(null)
 
+      const tableDisplay = getTableDisplayName(selectedTable)
       // Open Live KOT Print Report modal
       if (insertedJobsList.length > 0) {
         setPrintReport({
           isOpen: true,
           orderId: newOrder.id,
-          tableName: 'Table',
+          tableName: tableDisplay,
           tableNumber: String(targetTableNumber),
           totalItems: totalItemsCount,
           jobs: insertedJobsList.map((j: any) => {
@@ -855,7 +885,7 @@ export default function TablesPage() {
         setPrintReport({
           isOpen: true,
           orderId: newOrder.id,
-          tableName: 'Table',
+          tableName: tableDisplay,
           tableNumber: String(targetTableNumber),
           totalItems: totalItemsCount,
           jobs: [{
@@ -971,13 +1001,13 @@ export default function TablesPage() {
         restaurantPhone = restData.phone || ''
       }
 
+      const tablePrint = getTablePrintPayload(selectedTable)
       const billPayload = {
         type: 'BILL',
         restaurantName,
         restaurantAddress,
         restaurantPhone,
-        tableName: 'Table',
-        tableNumber: String(selectedTable.number),
+        ...tablePrint,
         capacity: selectedTable.capacity,
         captainName: profile.name || 'Captain',
         invoiceNumber: `INV-${orderId ? orderId.substring(0, 5).toUpperCase() : Math.floor(100000 + Math.random() * 900000).toString()}`,
@@ -1333,7 +1363,7 @@ export default function TablesPage() {
                   <div className="flex justify-between items-start w-full">
                     <div>
                       <span className="text-[7.5px] font-black text-zinc-400 uppercase tracking-widest block leading-none">Table</span>
-                      <span className="text-lg font-black text-zinc-900 dark:text-white leading-none mt-0.5 inline-block">T{table.number}</span>
+                      <span className="text-lg font-black text-zinc-900 dark:text-white leading-none mt-0.5 inline-block truncate max-w-[110px]">{getTableDisplayName(table)}</span>
                     </div>
                     
                     <div className="flex items-center gap-0.5 text-[8px] font-bold text-zinc-450">
@@ -1386,7 +1416,17 @@ export default function TablesPage() {
               </button>
               <div>
                 <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest block leading-none">Ordering System</span>
-                <h3 className="text-sm font-black text-zinc-900 dark:text-white leading-none mt-1">Table T{selectedTable.number}</h3>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <h3 className="text-sm font-black text-zinc-900 dark:text-white leading-none">{selectedTable.label?.trim() || `Table T${selectedTable.number}`}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
+                    title="Rename table"
+                    className="p-1 rounded-lg text-zinc-400 hover:text-orange-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
             {orderSuccess && (
@@ -1689,8 +1729,8 @@ export default function TablesPage() {
             {/* Header */}
             <div className="flex items-start justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-500 text-white font-black text-sm shadow-md shadow-orange-500/10">
-                  T{selectedTable.number}
+                <div className="flex h-10 px-2.5 min-w-10 items-center justify-center rounded-2xl bg-orange-500 text-white font-black text-sm shadow-md shadow-orange-500/10">
+                  {getTableDisplayName(selectedTable)}
                 </div>
                 <div>
                   <h3 className="text-xs font-black text-zinc-900 dark:text-white uppercase tracking-wider">
@@ -1701,12 +1741,22 @@ export default function TablesPage() {
                   </p>
                 </div>
               </div>
-              <button 
-                onClick={() => setSelectedTable(null)} 
-                className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-600 hover:bg-zinc-50 dark:hover:text-white dark:hover:bg-zinc-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
+                  title="Rename table"
+                  className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-orange-500 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+                  <Edit2 className="w-4 h-4" />
+                </button>
+                <button 
+                  onClick={() => setSelectedTable(null)} 
+                  className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-600 hover:bg-zinc-50 dark:hover:text-white dark:hover:bg-zinc-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Pane Content */}
@@ -1995,7 +2045,7 @@ export default function TablesPage() {
                     Confirm & Send KOT
                   </h3>
                   <span className="text-[10px] text-zinc-400 font-bold block">
-                    Table T{selectedTable.number} • {cart.reduce((s, c) => s + c.quantity, 0)} Items
+                    {getTableDisplayName(selectedTable)} • {cart.reduce((s, c) => s + c.quantity, 0)} Items
                   </span>
                 </div>
               </div>
@@ -2108,7 +2158,7 @@ export default function TablesPage() {
                     KOT Print Report
                   </h3>
                   <span className="text-[10px] text-zinc-400 font-bold block">
-                    Table T{printReport.tableNumber} • {printReport.totalItems} Items
+                    {printReport.tableName && printReport.tableName !== 'Table' ? printReport.tableName : `Table T${printReport.tableNumber}`} • {printReport.totalItems} Items
                   </span>
                 </div>
               </div>
@@ -2319,14 +2369,16 @@ export default function TablesPage() {
                 <div className="grid gap-1.5 max-h-[220px] overflow-y-auto pr-1">
                   {recentPrintJobs.map(job => {
                     const type = job.payload?.type || 'PRINT'
-                    const table = job.payload?.tableNumber || '?'
+                    const table = job.payload?.tableNumber
+                      ? `T${job.payload.tableNumber}`
+                      : (job.payload?.tableName && job.payload.tableName !== 'Table' ? job.payload.tableName : '?')
                     const time = new Date(job.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     
                     return (
                       <div key={job.id} className="p-2.5 rounded-2xl bg-zinc-55/30 dark:bg-zinc-800/10 border border-zinc-100/60 dark:border-zinc-850 text-[10px] space-y-2">
                         <div className="flex justify-between items-start">
                           <div className="flex flex-col">
-                            <span className="font-extrabold text-zinc-700 dark:text-zinc-300">{type} (T{table})</span>
+                            <span className="font-extrabold text-zinc-700 dark:text-zinc-300">{type} ({table})</span>
                             <span className="text-[8px] text-zinc-400 dark:text-zinc-550 font-bold mt-0.5">{time}</span>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -2381,6 +2433,61 @@ export default function TablesPage() {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Table Modal */}
+      {renamingTable && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-zinc-950/60 backdrop-blur-xs"
+            onClick={() => setRenamingTable(null)}
+          />
+          <div className="relative z-10 w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
+              <h3 className="text-sm font-black text-zinc-900 dark:text-white">Rename Table</h3>
+              <button
+                type="button"
+                onClick={() => setRenamingTable(null)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleRenameTable} className="space-y-4">
+              <div>
+                <label className="text-[10px] font-black uppercase text-zinc-400 block mb-1.5">
+                  Table Name / Label
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  autoFocus
+                  value={renamingTable.label}
+                  onChange={(e) => setRenamingTable({ ...renamingTable, label: e.target.value })}
+                  placeholder={`Default (T${renamingTable.number})`}
+                  className="w-full px-3 py-2.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-sm font-bold text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+                <p className="text-[10px] text-zinc-400 mt-1.5">Leave blank to revert to T{renamingTable.number}.</p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRenamingTable(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-bold text-zinc-500"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTableLabel}
+                  className="flex-1 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-black disabled:opacity-50"
+                >
+                  {savingTableLabel ? 'Saving...' : 'Save Name'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
