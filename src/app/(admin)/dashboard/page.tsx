@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import { getBusinessShiftRange } from '@/lib/date-utils'
 import { getTableDisplayName, getTablePrintPayload } from '@/lib/table-utils'
+import { calculateSplitTaxes, DEFAULT_GST_PERCENT, DEFAULT_VAT_PERCENT } from '@/lib/tax-utils'
 
 interface TableData {
   id: string
@@ -357,10 +358,18 @@ export default function OperationalFloorDashboard() {
     return list
   }, [selectedTableOrders])
 
-  const selectedTableSubtotal = useMemo(() => {
-    if (allItemsOnSelectedTable.length === 0) return 0
-    return allItemsOnSelectedTable.reduce((sum, item) => sum + (Number(item.total_price) || (item.unit_price * item.quantity)), 0)
+  const selectedTableTax = useMemo(() => {
+    return calculateSplitTaxes(
+      allItemsOnSelectedTable.map(item => ({
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        totalPrice: item.total_price,
+        printerType: item.menu_items?.printer_type,
+      }))
+    )
   }, [allItemsOnSelectedTable])
+
+  const selectedTableSubtotal = selectedTableTax.subtotal
 
   const filteredTables = useMemo(() => {
     if (filterSection === 'occupied') return tables.filter(t => t.status === 'occupied')
@@ -415,8 +424,13 @@ export default function OperationalFloorDashboard() {
     setActionErrorMsg(null)
 
     try {
-      const cartSubtotal = modalCart.reduce((sum, c) => sum + (c.item.price * c.quantity), 0)
-      const cartTotal = cartSubtotal * 1.05
+      const cartTax = calculateSplitTaxes(
+        modalCart.map(c => ({
+          quantity: c.quantity,
+          unitPrice: c.item.price,
+          printerType: c.item.printer_type,
+        }))
+      )
 
       // A. Create new order or reuse existing active order
       const { data: newOrder, error: orderErr } = await supabase
@@ -426,9 +440,9 @@ export default function OperationalFloorDashboard() {
           table_id: selectedTable.id,
           captain_id: profile.id,
           status: 'preparing',
-          subtotal: cartSubtotal,
-          tax_amount: cartSubtotal * 0.05,
-          total_amount: cartTotal
+          subtotal: cartTax.subtotal,
+          tax_amount: cartTax.totalTax,
+          total_amount: cartTax.grandTotal
         })
         .select()
         .single()
@@ -533,17 +547,22 @@ export default function OperationalFloorDashboard() {
 
       // Recalculate order total amount
       const remainingItems = allItemsOnSelectedTable.filter(i => i.id !== itemId && i.order_id === orderId)
-      const newOrderSubtotal = remainingItems.reduce((s, i) => s + (i.unit_price * i.quantity), 0)
-      const newOrderTotal = newOrderSubtotal * 1.05
+      const orderTax = calculateSplitTaxes(
+        remainingItems.map(i => ({
+          quantity: i.quantity,
+          unitPrice: i.unit_price,
+          printerType: i.menu_items?.printer_type,
+        }))
+      )
 
       if (remainingItems.length === 0) {
         // If no items left in this order, cancel it
         await supabase.from('orders').update({ status: 'cancelled', total_amount: 0, subtotal: 0, tax_amount: 0 }).eq('id', orderId)
       } else {
         await supabase.from('orders').update({
-          subtotal: newOrderSubtotal,
-          tax_amount: newOrderSubtotal * 0.05,
-          total_amount: newOrderTotal
+          subtotal: orderTax.subtotal,
+          tax_amount: orderTax.totalTax,
+          total_amount: orderTax.grandTotal
         }).eq('id', orderId)
       }
 
@@ -582,11 +601,17 @@ export default function OperationalFloorDashboard() {
       const order = activeOrders.find(o => o.id === item.order_id)
       if (order) {
         const updatedItems = order.order_items.map(i => i.id === item.id ? { ...i, quantity: newQty, total_price: newTotal } : i)
-        const newSubtotal = updatedItems.reduce((s, i) => s + (i.unit_price * i.quantity), 0)
+        const orderTax = calculateSplitTaxes(
+          updatedItems.map(i => ({
+            quantity: i.quantity,
+            unitPrice: i.unit_price,
+            printerType: i.menu_items?.printer_type,
+          }))
+        )
         await supabase.from('orders').update({
-          subtotal: newSubtotal,
-          tax_amount: newSubtotal * 0.05,
-          total_amount: newSubtotal * 1.05
+          subtotal: orderTax.subtotal,
+          tax_amount: orderTax.totalTax,
+          total_amount: orderTax.grandTotal
         }).eq('id', item.order_id)
       }
 
@@ -621,26 +646,40 @@ export default function OperationalFloorDashboard() {
       }
 
       let restaurantName = 'Tipsy Bar & Eatery'
-      const { data: rData } = await supabase.from('restaurants').select('name').eq('id', profile.restaurant_id).single()
-      if (rData?.name) restaurantName = rData.name
+      let restaurantAddress = ''
+      let restaurantPhone = ''
+      const { data: rData } = await supabase.from('restaurants').select('name, address, phone').eq('id', profile.restaurant_id).single()
+      if (rData) {
+        restaurantName = rData.name || restaurantName
+        restaurantAddress = rData.address || ''
+        restaurantPhone = rData.phone || ''
+      }
 
       const tablePrint = getTablePrintPayload(selectedTable)
+      const firstOrderId = selectedTableOrders[0]?.id
       const billPayload = {
         type: 'BILL',
         restaurantName,
+        restaurantAddress,
+        restaurantPhone,
         ...tablePrint,
+        capacity: selectedTable.capacity,
         captainName: profile.name || 'Floor Admin',
-        billNumber: `INV-${Date.now().toString().slice(-4)}`,
+        invoiceNumber: `INV-${firstOrderId ? firstOrderId.substring(0, 5).toUpperCase() : Date.now().toString().slice(-4)}`,
         timestamp: new Date().toISOString(),
         items: allItemsOnSelectedTable.map(i => ({
           name: i.menu_items?.name || 'Item',
           quantity: i.quantity,
           price: i.unit_price,
+          printer_type: i.menu_items?.printer_type || 'kitchen',
           total: i.total_price || (i.unit_price * i.quantity)
         })),
-        subtotal: selectedTableSubtotal,
-        tax: selectedTableSubtotal * 0.05,
-        total: selectedTableSubtotal * 1.05
+        subtotal: selectedTableTax.subtotal,
+        taxPercent: DEFAULT_GST_PERCENT,
+        taxAmount: selectedTableTax.gstAmount,
+        vatPercent: DEFAULT_VAT_PERCENT,
+        vatAmount: selectedTableTax.vatAmount,
+        grandTotal: selectedTableTax.grandTotal
       }
 
       await supabase.from('print_jobs').insert({
@@ -1305,16 +1344,24 @@ export default function OperationalFloorDashboard() {
                   <div className="space-y-0.5 text-[11px] font-bold">
                     <div className="flex justify-between text-zinc-400">
                       <span>Subtotal</span>
-                      <span className="font-mono">₹{selectedTableSubtotal.toFixed(0)}</span>
+                      <span className="font-mono">₹{selectedTableTax.subtotal.toFixed(0)}</span>
                     </div>
-                    <div className="flex justify-between text-zinc-400">
-                      <span>GST (5%)</span>
-                      <span className="font-mono">₹{(selectedTableSubtotal * 0.05).toFixed(0)}</span>
-                    </div>
+                    {selectedTableTax.gstAmount > 0 && (
+                      <div className="flex justify-between text-zinc-400">
+                        <span>GST ({DEFAULT_GST_PERCENT}%)</span>
+                        <span className="font-mono">₹{selectedTableTax.gstAmount.toFixed(0)}</span>
+                      </div>
+                    )}
+                    {selectedTableTax.vatAmount > 0 && (
+                      <div className="flex justify-between text-zinc-400">
+                        <span>VAT ({DEFAULT_VAT_PERCENT}%)</span>
+                        <span className="font-mono">₹{selectedTableTax.vatAmount.toFixed(0)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-xs font-black text-zinc-900 dark:text-white pt-1 border-t border-zinc-200/60 dark:border-zinc-800">
                       <span>Total Due</span>
                       <span className="font-mono text-amber-600 dark:text-amber-500 text-sm">
-                        ₹{(selectedTableSubtotal * 1.05).toFixed(0)}
+                        ₹{selectedTableTax.grandTotal.toFixed(0)}
                       </span>
                     </div>
                   </div>

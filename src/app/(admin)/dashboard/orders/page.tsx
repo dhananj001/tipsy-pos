@@ -23,6 +23,7 @@ import {
   RotateCcw
 } from 'lucide-react'
 import { getBusinessShiftRange } from '@/lib/date-utils'
+import { calculateSplitTaxes, DEFAULT_GST_PERCENT, DEFAULT_VAT_PERCENT } from '@/lib/tax-utils'
 import { BillReceiptModal, BillDetailData } from '@/components/bill-receipt-modal'
 
 interface OrderItem {
@@ -32,6 +33,7 @@ interface OrderItem {
   price_at_order: number
   menu_items: {
     name: string
+    printer_type?: string | null
   } | null
 }
 
@@ -108,13 +110,13 @@ export default function AdminBillsAndAuditPage() {
           created_at,
           completed_at,
           table_id,
-          tables (number),
+          tables (number, label),
           order_items (
             id,
             quantity,
             notes,
             price_at_order,
-            menu_items (name)
+            menu_items (name, printer_type)
           )
         `)
         .eq('restaurant_id', restaurantId)
@@ -161,27 +163,47 @@ export default function AdminBillsAndAuditPage() {
       }
 
       let restaurantName = 'Tipsy Bar & Eatery'
-      const { data: rData } = await supabase.from('restaurants').select('name').eq('id', restaurantId).single()
-      if (rData?.name) restaurantName = rData.name
+      let restaurantAddress = ''
+      let restaurantPhone = ''
+      const { data: rData } = await supabase.from('restaurants').select('name, address, phone').eq('id', restaurantId).single()
+      if (rData) {
+        restaurantName = rData.name || restaurantName
+        restaurantAddress = rData.address || ''
+        restaurantPhone = rData.phone || ''
+      }
+
+      const splitTax = calculateSplitTaxes(
+        (order.order_items || []).map(i => ({
+          quantity: i.quantity,
+          unitPrice: Number(i.price_at_order) || 0,
+          printerType: i.menu_items?.printer_type,
+        }))
+      )
 
       const billPayload = {
         type: 'BILL',
         isDuplicate: true,
         restaurantName,
+        restaurantAddress,
+        restaurantPhone,
         tableName: (order.tables as any)?.label?.trim() || 'Table',
         tableNumber: (order.tables as any)?.label?.trim() ? '' : String(order.tables?.number || '?'),
-        billNumber: `BILL-${order.order_number || order.id.slice(0, 4)}`,
+        invoiceNumber: `INV-${order.order_number || order.id.slice(0, 4)}`,
         timestamp: new Date().toISOString(),
         paymentMethod: (order.payment_method || 'CASH').toUpperCase(),
         items: (order.order_items || []).map(i => ({
           name: i.menu_items?.name || 'Item',
           quantity: i.quantity,
           price: Number(i.price_at_order) || 0,
+          printer_type: i.menu_items?.printer_type || 'kitchen',
           total: (Number(i.price_at_order) || 0) * i.quantity
         })),
-        subtotal: Number(order.subtotal) || Number(order.total_amount) / 1.05,
-        tax: Number(order.tax_amount) || Number(order.total_amount) * 0.05,
-        total: Number(order.total_amount)
+        subtotal: Number(order.subtotal) || splitTax.subtotal,
+        taxPercent: DEFAULT_GST_PERCENT,
+        taxAmount: splitTax.gstAmount,
+        vatPercent: DEFAULT_VAT_PERCENT,
+        vatAmount: splitTax.vatAmount,
+        grandTotal: Number(order.total_amount) || splitTax.grandTotal
       }
 
       const { error: printErr } = await supabase.from('print_jobs').insert({
