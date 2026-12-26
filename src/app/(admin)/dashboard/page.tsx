@@ -78,6 +78,7 @@ interface OrderItemData {
   menu_items: {
     name: string
     printer_type: string
+    metadata?: { vat_exempt?: boolean } | null
   } | null
 }
 
@@ -144,6 +145,9 @@ export default function OperationalFloorDashboard() {
   const [modalCart, setModalCart] = useState<Array<{ item: MenuItemData; quantity: number; notes: string }>>([])
   const [sendingKOT, setSendingKOT] = useState(false)
 
+  // Per-item VAT exclusion overrides (keyed by order_item.id)
+  const [vatOverrides, setVatOverrides] = useState<Record<string, boolean>>({})
+
   // In-line Editing of existing items
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   const [editingNotesText, setEditingNotesText] = useState('')
@@ -209,7 +213,8 @@ export default function OperationalFloorDashboard() {
             menu_item_id,
             menu_items (
               name,
-              printer_type
+              printer_type,
+              metadata
             )
           )
         `)
@@ -358,16 +363,32 @@ export default function OperationalFloorDashboard() {
     return list
   }, [selectedTableOrders])
 
+  const isItemVatExempt = useCallback((item: OrderItemData) => {
+    if (vatOverrides[item.id] !== undefined) return vatOverrides[item.id]
+    return Boolean(item.menu_items?.metadata?.vat_exempt)
+  }, [vatOverrides])
+
+  const getEffectiveBillPrinterType = useCallback((item: OrderItemData) => {
+    const isBar = (item.menu_items?.printer_type || '').toLowerCase() === 'bar'
+    if (isBar && !isItemVatExempt(item)) return 'bar'
+    return 'kitchen'
+  }, [isItemVatExempt])
+
+  const toggleItemVat = (item: OrderItemData) => {
+    const current = isItemVatExempt(item)
+    setVatOverrides(prev => ({ ...prev, [item.id]: !current }))
+  }
+
   const selectedTableTax = useMemo(() => {
     return calculateSplitTaxes(
       allItemsOnSelectedTable.map(item => ({
         quantity: item.quantity,
         unitPrice: item.unit_price,
         totalPrice: item.total_price,
-        printerType: item.menu_items?.printer_type,
+        printerType: getEffectiveBillPrinterType(item),
       }))
     )
-  }, [allItemsOnSelectedTable])
+  }, [allItemsOnSelectedTable, getEffectiveBillPrinterType])
 
   const selectedTableSubtotal = selectedTableTax.subtotal
 
@@ -671,7 +692,7 @@ export default function OperationalFloorDashboard() {
           name: i.menu_items?.name || 'Item',
           quantity: i.quantity,
           price: i.unit_price,
-          printer_type: i.menu_items?.printer_type || 'kitchen',
+          printer_type: getEffectiveBillPrinterType(i),
           total: i.total_price || (i.unit_price * i.quantity)
         })),
         subtotal: selectedTableTax.subtotal,
@@ -1257,6 +1278,35 @@ export default function OperationalFloorDashboard() {
                           <span className="text-[8px] uppercase font-bold px-1 py-0.2 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-500 shrink-0">
                             {item.menu_items?.printer_type || 'kitchen'}
                           </span>
+                          {(item.menu_items?.printer_type || '').toLowerCase() === 'bar' && (
+                            <div
+                              className="inline-flex items-center p-0.5 rounded-md bg-zinc-200/80 dark:bg-zinc-800 shrink-0"
+                              title="Select tax rate for this bar item"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setVatOverrides(prev => ({ ...prev, [item.id]: true }))}
+                                className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold transition-all cursor-pointer ${
+                                  isItemVatExempt(item)
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                                }`}
+                              >
+                                GST 5%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVatOverrides(prev => ({ ...prev, [item.id]: false }))}
+                                className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold transition-all cursor-pointer ${
+                                  !isItemVatExempt(item)
+                                    ? 'bg-amber-500 text-white shadow-2xs'
+                                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                                }`}
+                              >
+                                VAT 10%
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <span className="font-mono font-bold text-zinc-900 dark:text-white shrink-0 text-xs">
                           ₹{Number(item.total_price || item.unit_price * item.quantity).toFixed(0)}

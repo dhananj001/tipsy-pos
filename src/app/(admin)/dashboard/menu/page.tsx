@@ -50,6 +50,7 @@ interface MenuItem {
   is_veg: boolean
   is_available: boolean
   printer_type: 'kitchen' | 'bar' | 'billing'
+  metadata?: { vat_exempt?: boolean } | null
   created_at?: string
 }
 
@@ -97,6 +98,7 @@ export default function MenuManagementPage() {
   const [itemCategory, setItemCategory] = useState('')
   const [itemIsVeg, setItemIsVeg] = useState<boolean>(true)
   const [itemPrinter, setItemPrinter] = useState<'kitchen' | 'bar' | 'billing'>('kitchen')
+  const [itemVatExempt, setItemVatExempt] = useState<boolean>(false)
   const [itemErrors, setItemErrors] = useState<Record<string, string>>({})
   const [keepModalOpenAfterSave, setKeepModalOpenAfterSave] = useState(false)
 
@@ -154,7 +156,7 @@ export default function MenuManagementPage() {
       // Fetch Items with explicit columns
       const { data: itemData, error: itemError } = await supabase
         .from('menu_items')
-        .select('id, name, description, price, is_veg, is_available, printer_type, category_id, restaurant_id')
+        .select('id, name, description, price, is_veg, is_available, printer_type, metadata, category_id, restaurant_id')
         .eq('restaurant_id', profile.restaurant_id)
         .order('name', { ascending: true })
 
@@ -335,6 +337,7 @@ export default function MenuManagementPage() {
     setItemCategory(item ? item.category_id : defaultCatId || (categories[0]?.id || ''))
     setItemIsVeg(item ? (item.is_veg ?? true) : true)
     setItemPrinter(item ? item.printer_type : 'kitchen')
+    setItemVatExempt(item ? Boolean(item.metadata?.vat_exempt) : false)
     setItemErrors({})
     setKeepModalOpenAfterSave(false)
     setItemModalOpen(true)
@@ -348,6 +351,7 @@ export default function MenuManagementPage() {
     setItemCategory(item.category_id)
     setItemIsVeg(item.is_veg ?? true)
     setItemPrinter(item.printer_type)
+    setItemVatExempt(Boolean(item.metadata?.vat_exempt))
     setItemErrors({})
     setKeepModalOpenAfterSave(false)
     setItemModalOpen(true)
@@ -386,7 +390,11 @@ export default function MenuManagementPage() {
       description: itemDescription.trim() || null,
       price: Number(itemPrice),
       is_veg: itemIsVeg,
-      printer_type: itemPrinter
+      printer_type: itemPrinter,
+      metadata: {
+        ...(editingItem?.metadata || {}),
+        vat_exempt: itemPrinter === 'bar' ? itemVatExempt : false
+      }
     }
 
     try {
@@ -1323,6 +1331,25 @@ export default function MenuManagementPage() {
                   ))}
                 </div>
               </div>
+
+              {itemPrinter === 'bar' && (
+                <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={itemVatExempt}
+                    onChange={(e) => setItemVatExempt(e.target.checked)}
+                    className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-foreground block">
+                      Exclude from 10% VAT (Apply 5% GST)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Check this for soft drinks, mocktails, or water printed at the Bar.
+                    </span>
+                  </div>
+                </label>
+              )}
 
               {/* Description */}
               <div className="space-y-1">

@@ -109,6 +109,7 @@ export default function TablesPage() {
   const [submittingPayment, setSubmittingPayment] = useState(false)
   const [taxPercent, setTaxPercent] = useState<number>(5)
   const [vatPercent, setVatPercent] = useState<number>(10)
+  const [vatOverrides, setVatOverrides] = useState<Record<string, boolean>>({})
   const [discountPercent, setDiscountPercent] = useState<number>(0)
   const [serviceChargePercent, setServiceChargePercent] = useState<number>(0)
 
@@ -282,7 +283,8 @@ export default function TablesPage() {
             menu_items (
               name,
               price,
-              printer_type
+              printer_type,
+              metadata
             )
           )
         `)
@@ -1002,6 +1004,14 @@ export default function TablesPage() {
       }
 
       const tablePrint = getTablePrintPayload(selectedTable)
+      const billItems = aggregatedItems.map(i => ({
+        ...i,
+        printer_type:
+          (i.printer_type || '').toLowerCase() === 'bar' && !isAggItemVatExempt(i)
+            ? 'bar'
+            : 'kitchen',
+      }))
+
       const billPayload = {
         type: 'BILL',
         restaurantName,
@@ -1012,7 +1022,7 @@ export default function TablesPage() {
         captainName: profile.name || 'Captain',
         invoiceNumber: `INV-${orderId ? orderId.substring(0, 5).toUpperCase() : Math.floor(100000 + Math.random() * 900000).toString()}`,
         timestamp: new Date().toISOString(),
-        items: aggregatedItems,
+        items: billItems,
         subtotal,
         taxPercent,
         taxAmount,
@@ -1128,17 +1138,18 @@ export default function TablesPage() {
   }, [selectedTable])
 
   const getAggregatedItems = () => {
-    const itemMap = new Map<string, { name: string; quantity: number; price: number; printer_type?: string }>()
+    const itemMap = new Map<string, { name: string; quantity: number; price: number; printer_type?: string; vat_exempt?: boolean }>()
     activeOrders.forEach(order => {
       order.order_items?.forEach((oi: any) => {
         const name = oi.menu_items?.name || 'Unknown'
         const price = Number(oi.unit_price ?? oi.price_at_order ?? oi.menu_items?.price ?? 0)
         const printer_type = oi.menu_items?.printer_type
+        const vat_exempt = Boolean(oi.menu_items?.metadata?.vat_exempt)
         const existing = itemMap.get(name)
         if (existing) {
           existing.quantity += oi.quantity
         } else {
-          itemMap.set(name, { name, quantity: oi.quantity, price, printer_type })
+          itemMap.set(name, { name, quantity: oi.quantity, price, printer_type, vat_exempt })
         }
       })
     })
@@ -1146,9 +1157,22 @@ export default function TablesPage() {
   }
 
   const aggregatedItems = getAggregatedItems()
-  
-  const gstItems = aggregatedItems.filter(item => (item.printer_type || 'kitchen').toLowerCase() !== 'bar')
-  const vatItems = aggregatedItems.filter(item => (item.printer_type || '').toLowerCase() === 'bar')
+
+  const isAggItemVatExempt = (item: { name: string; vat_exempt?: boolean }) => {
+    if (vatOverrides[item.name] !== undefined) return vatOverrides[item.name]
+    return Boolean(item.vat_exempt)
+  }
+
+  const toggleAggItemVat = (item: { name: string; vat_exempt?: boolean }) => {
+    const current = isAggItemVatExempt(item)
+    setVatOverrides(prev => ({ ...prev, [item.name]: !current }))
+  }
+
+  const effectivePrinterType = (item: { name: string; printer_type?: string; vat_exempt?: boolean }) =>
+    (item.printer_type || '').toLowerCase() === 'bar' && !isAggItemVatExempt(item) ? 'bar' : 'kitchen'
+
+  const gstItems = aggregatedItems.filter(item => effectivePrinterType(item) !== 'bar')
+  const vatItems = aggregatedItems.filter(item => effectivePrinterType(item) === 'bar')
   
   const gstSubtotal = gstItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
   const vatSubtotal = vatItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
@@ -1783,7 +1807,38 @@ export default function TablesPage() {
                         {aggregatedItems.map((item, idx) => (
                           <div key={idx} className="flex justify-between items-center text-[10.5px] font-bold text-zinc-800 dark:text-zinc-200">
                             <div className="flex flex-col min-w-0">
-                              <span className="truncate font-extrabold text-foreground">{item.name}</span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-extrabold text-foreground">{item.name}</span>
+                                {(item.printer_type || '').toLowerCase() === 'bar' && (
+                                  <div
+                                    className="inline-flex items-center p-0.5 rounded-md bg-zinc-200/80 dark:bg-zinc-800 shrink-0"
+                                    title="Select tax rate for this bar item"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setVatOverrides(prev => ({ ...prev, [item.name]: true }))}
+                                      className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold transition-all cursor-pointer ${
+                                        isAggItemVatExempt(item)
+                                          ? 'bg-emerald-600 text-white shadow-2xs'
+                                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                                      }`}
+                                    >
+                                      GST 5%
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setVatOverrides(prev => ({ ...prev, [item.name]: false }))}
+                                      className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold transition-all cursor-pointer ${
+                                        !isAggItemVatExempt(item)
+                                          ? 'bg-amber-500 text-white shadow-2xs'
+                                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                                      }`}
+                                    >
+                                      VAT 10%
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                               <span className="text-[9px] text-zinc-400 dark:text-zinc-500 font-medium">₹{item.price.toFixed(0)} each</span>
                             </div>
                             <div className="flex items-center gap-3 shrink-0">
