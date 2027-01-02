@@ -68,6 +68,8 @@ const CACHE_TTL = 15 * 60 * 1000 // 15 minutes
 export default function TablesPage() {
   const { profile } = useAuth()
   const supabase = createClient()
+  const isCaptainRole = profile?.role === 'captain'
+  const canManageBilling = profile?.role === 'admin' || profile?.role === 'manager'
 
   // --- Tables Grid & Sync States ---
   const [tables, setTables] = useState<Table[]>([])
@@ -81,7 +83,7 @@ export default function TablesPage() {
 
   const handleRenameTable = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!renamingTable) return
+    if (!renamingTable || !canManageBilling) return
     setSavingTableLabel(true)
     try {
       const trimmedLabel = renamingTable.label.trim() || null
@@ -923,7 +925,7 @@ export default function TablesPage() {
 
   // --- Billing Mutators ---
   const handleUpdateItemQuantity = async (itemName: string, currentQty: number, change: number) => {
-    if (!selectedTable) return
+    if (!selectedTable || isCaptainRole) return
     const newQty = currentQty + change
     
     let targetItem: any = null
@@ -967,7 +969,7 @@ export default function TablesPage() {
   }
 
   const printBill = async (isPaid: boolean, orderId?: string) => {
-    if (!profile?.restaurant_id || !selectedTable) return
+    if (!profile?.restaurant_id || !selectedTable || isCaptainRole) return
 
     try {
       const { data: printers } = await supabase
@@ -1053,7 +1055,7 @@ export default function TablesPage() {
   }
 
   const handleCheckout = async () => {
-    if (!profile?.restaurant_id || !selectedTable || activeOrders.length === 0) return
+    if (!profile?.restaurant_id || !selectedTable || activeOrders.length === 0 || isCaptainRole) return
     setSubmittingPayment(true)
     setError(null)
     
@@ -1442,14 +1444,16 @@ export default function TablesPage() {
                 <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest block leading-none">Ordering System</span>
                 <div className="flex items-center gap-1.5 mt-1">
                   <h3 className="text-sm font-black text-zinc-900 dark:text-white leading-none">{selectedTable.label?.trim() || `Table T${selectedTable.number}`}</h3>
-                  <button
-                    type="button"
-                    onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
-                    title="Rename table"
-                    className="p-1 rounded-lg text-zinc-400 hover:text-orange-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canManageBilling && (
+                    <button
+                      type="button"
+                      onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
+                      title="Rename table"
+                      className="p-1 rounded-lg text-zinc-400 hover:text-orange-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1758,7 +1762,7 @@ export default function TablesPage() {
                 </div>
                 <div>
                   <h3 className="text-xs font-black text-zinc-900 dark:text-white uppercase tracking-wider">
-                    {billingMode ? 'Billing & Settlements' : 'Table Operations'}
+                    {billingMode ? (canManageBilling ? 'Billing & Settlements' : 'Order Summary') : 'Table Operations'}
                   </h3>
                   <p className="text-[9px] text-zinc-400 font-bold mt-0.5">
                     Seats: {selectedTable.capacity} pax • Status: <span className="capitalize text-orange-500 font-extrabold">{selectedTable.status}</span>
@@ -1766,14 +1770,16 @@ export default function TablesPage() {
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
-                  title="Rename table"
-                  className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-orange-500 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
+                {canManageBilling && (
+                  <button
+                    type="button"
+                    onClick={() => setRenamingTable({ id: selectedTable.id, number: selectedTable.number, label: selectedTable.label || '' })}
+                    title="Rename table"
+                    className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-orange-500 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </button>
+                )}
                 <button 
                   onClick={() => setSelectedTable(null)} 
                   className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl text-zinc-400 hover:text-zinc-600 hover:bg-zinc-50 dark:hover:text-white dark:hover:bg-zinc-800"
@@ -1809,7 +1815,7 @@ export default function TablesPage() {
                             <div className="flex flex-col min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="truncate font-extrabold text-foreground">{item.name}</span>
-                                {(item.printer_type || '').toLowerCase() === 'bar' && (
+                                {canManageBilling && (item.printer_type || '').toLowerCase() === 'bar' && (
                                   <div
                                     className="inline-flex items-center p-0.5 rounded-md bg-zinc-200/80 dark:bg-zinc-800 shrink-0"
                                     title="Select tax rate for this bar item"
@@ -1842,28 +1848,35 @@ export default function TablesPage() {
                               <span className="text-[9px] text-zinc-400 dark:text-zinc-500 font-medium">₹{item.price.toFixed(0)} each</span>
                             </div>
                             <div className="flex items-center gap-3 shrink-0">
-                              <div className="flex items-center bg-zinc-150/50 dark:bg-zinc-800 rounded-xl h-6 p-0.5 border border-zinc-200/50 dark:border-zinc-800/80">
-                                <button 
-                                  onClick={() => handleUpdateItemQuantity(item.name, item.quantity, -1)}
-                                  className="w-5 text-zinc-500 hover:text-zinc-805 dark:hover:text-zinc-200 transition-colors"
-                                >
-                                  <Minus className="w-2.5 h-2.5 mx-auto" />
-                                </button>
-                                <span className="w-4 text-center text-[9px] font-black text-foreground">{item.quantity}</span>
-                                <button 
-                                  onClick={() => handleUpdateItemQuantity(item.name, item.quantity, 1)}
-                                  className="w-5 text-zinc-500 hover:text-zinc-805 dark:hover:text-zinc-200 transition-colors"
-                                >
-                                  <Plus className="w-2.5 h-2.5 mx-auto" />
-                                </button>
-                              </div>
+                              {canManageBilling ? (
+                                <div className="flex items-center bg-zinc-150/50 dark:bg-zinc-800 rounded-xl h-6 p-0.5 border border-zinc-200/50 dark:border-zinc-800/80">
+                                  <button 
+                                    onClick={() => handleUpdateItemQuantity(item.name, item.quantity, -1)}
+                                    className="w-5 text-zinc-500 hover:text-zinc-805 dark:hover:text-zinc-200 transition-colors"
+                                  >
+                                    <Minus className="w-2.5 h-2.5 mx-auto" />
+                                  </button>
+                                  <span className="w-4 text-center text-[9px] font-black text-foreground">{item.quantity}</span>
+                                  <button 
+                                    onClick={() => handleUpdateItemQuantity(item.name, item.quantity, 1)}
+                                    className="w-5 text-zinc-500 hover:text-zinc-805 dark:hover:text-zinc-200 transition-colors"
+                                  >
+                                    <Plus className="w-2.5 h-2.5 mx-auto" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[10px] font-black text-zinc-600 dark:text-zinc-300">
+                                  {item.quantity}×
+                                </span>
+                              )}
                               <span className="w-14 text-right font-black font-mono text-foreground">₹{(item.price * item.quantity).toFixed(0)}</span>
                             </div>
                           </div>
                         ))}
                       </div>
 
-                      {/* Cart Adjustments Dropdowns (Minimalist side-by-side row) */}
+                      {/* Cart Adjustments Dropdowns (Manager/Admin only) */}
+                      {canManageBilling && (
                       <div className="grid grid-cols-3 gap-2 bg-zinc-50/50 dark:bg-zinc-900/40 p-2.5 rounded-2xl border border-zinc-150 dark:border-zinc-850">
                         {/* Discount */}
                         <div className="space-y-0.5">
@@ -1907,6 +1920,7 @@ export default function TablesPage() {
                           </select>
                         </div>
                       </div>
+                      )}
 
                       {/* Checkout Computations (Sleek receipt-card style) */}
                       <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-100 dark:border-zinc-850/80 space-y-2 text-[10.5px] font-bold text-zinc-500 dark:text-zinc-400 shadow-inner">
@@ -1945,25 +1959,27 @@ export default function TablesPage() {
                         </div>
                       </div>
 
-                      {/* Payment Method */}
-                      <div className="space-y-1.5">
-                        <span className="text-[8.5px] font-black text-zinc-400 uppercase tracking-widest block px-0.5">Settlement Method</span>
-                        <div className="grid grid-cols-3 gap-2">
-                          {(['upi', 'cash', 'card'] as const).map(method => (
-                            <button
-                              key={method}
-                              onClick={() => setPaymentMethod(method)}
-                              className={`py-2 rounded-xl text-[10px] font-black border transition-all active:scale-95 cursor-pointer ${
-                                paymentMethod === method 
-                                  ? 'bg-zinc-950 text-white border-transparent dark:bg-white dark:text-zinc-950 shadow-sm' 
-                                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-900'
-                              }`}
-                            >
-                              {method === 'upi' ? '📱 UPI' : method === 'cash' ? '💵 Cash' : '💳 Card'}
-                            </button>
-                          ))}
+                      {/* Payment Method (Manager/Admin only) */}
+                      {canManageBilling && (
+                        <div className="space-y-1.5">
+                          <span className="text-[8.5px] font-black text-zinc-400 uppercase tracking-widest block px-0.5">Settlement Method</span>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(['upi', 'cash', 'card'] as const).map(method => (
+                              <button
+                                key={method}
+                                onClick={() => setPaymentMethod(method)}
+                                className={`py-2 rounded-xl text-[10px] font-black border transition-all active:scale-95 cursor-pointer ${
+                                  paymentMethod === method 
+                                    ? 'bg-zinc-950 text-white border-transparent dark:bg-white dark:text-zinc-950 shadow-sm' 
+                                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-900'
+                                }`}
+                              >
+                                {method === 'upi' ? '📱 UPI' : method === 'cash' ? '💵 Cash' : '💳 Card'}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1984,15 +2000,15 @@ export default function TablesPage() {
                       className="flex w-full items-center justify-center gap-2 py-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 hover:bg-indigo-500/15 text-indigo-500 font-black text-xs active:scale-97 transition-all cursor-pointer"
                     >
                       <Receipt className="w-4 h-4 shrink-0" />
-                      View Bill & Checkout
+                      {canManageBilling ? 'View Bill & Checkout' : 'View Running Order'}
                     </button>
                   </div>
 
                   <div className="p-3 bg-zinc-50 dark:bg-zinc-800/40 rounded-2xl border border-zinc-150 dark:border-zinc-800 text-[10px] space-y-1 text-zinc-500">
                     <span className="font-black text-foreground uppercase tracking-widest text-[9px] block">Automatic Table Lifecycle</span>
                     <p>• Placing a KOT automatically marks the table as <span className="text-orange-500 font-bold">Occupied</span>.</p>
-                    <p>• Printing the receipt marks it as <span className="text-blue-500 font-bold">Billing</span>.</p>
-                    <p>• Clearing the table returns it to <span className="text-emerald-500 font-bold">Available</span>.</p>
+                    <p>• {canManageBilling ? 'Printing the receipt marks it as' : 'Counter printing marks it as'} <span className="text-blue-500 font-bold">Billing</span>.</p>
+                    <p>• Manager/Admin settles &amp; clears the table to <span className="text-emerald-500 font-bold">Available</span>.</p>
                   </div>
                 </div>
               )}
@@ -2009,7 +2025,7 @@ export default function TablesPage() {
                   >
                     Back
                   </button>
-                  {activeOrders.length > 0 && (
+                  {activeOrders.length > 0 && canManageBilling && (
                     <>
                       <button
                         onClick={triggerPrintBill}
@@ -2026,6 +2042,17 @@ export default function TablesPage() {
                         {submittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Clear Table'}
                       </button>
                     </>
+                  )}
+                  {activeOrders.length > 0 && isCaptainRole && (
+                    <button
+                      onClick={() => {
+                        setBillingMode(false)
+                        setViewMode('menu')
+                      }}
+                      className="flex-[2] py-3 bg-orange-500 hover:bg-orange-600 text-white font-black rounded-2xl text-xs flex items-center justify-center gap-1.5 active:scale-[0.97] transition-all cursor-pointer"
+                    >
+                      + Add Items
+                    </button>
                   )}
                 </>
               ) : (

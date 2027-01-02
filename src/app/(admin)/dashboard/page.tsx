@@ -147,6 +147,7 @@ export default function OperationalFloorDashboard() {
 
   // Per-item VAT exclusion overrides (keyed by order_item.id)
   const [vatOverrides, setVatOverrides] = useState<Record<string, boolean>>({})
+  const [discountPercent, setDiscountPercent] = useState<number>(0)
 
   // In-line Editing of existing items
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
@@ -386,9 +387,12 @@ export default function OperationalFloorDashboard() {
         unitPrice: item.unit_price,
         totalPrice: item.total_price,
         printerType: getEffectiveBillPrinterType(item),
-      }))
+      })),
+      DEFAULT_GST_PERCENT,
+      DEFAULT_VAT_PERCENT,
+      discountPercent
     )
-  }, [allItemsOnSelectedTable, getEffectiveBillPrinterType])
+  }, [allItemsOnSelectedTable, getEffectiveBillPrinterType, discountPercent])
 
   const selectedTableSubtotal = selectedTableTax.subtotal
 
@@ -696,6 +700,8 @@ export default function OperationalFloorDashboard() {
           total: i.total_price || (i.unit_price * i.quantity)
         })),
         subtotal: selectedTableTax.subtotal,
+        discountPercent,
+        discountAmount: selectedTableTax.discountAmount,
         taxPercent: DEFAULT_GST_PERCENT,
         taxAmount: selectedTableTax.gstAmount,
         vatPercent: DEFAULT_VAT_PERCENT,
@@ -748,6 +754,7 @@ export default function OperationalFloorDashboard() {
         .update({ status: 'available' })
         .eq('id', selectedTable.id)
 
+      setDiscountPercent(0)
       setActionSuccessMsg(`Table T${selectedTable.number} settled & cleared!`)
       setTimeout(() => setActionSuccessMsg(null), 3000)
       loadDashboardData(true)
@@ -1392,10 +1399,28 @@ export default function OperationalFloorDashboard() {
               <div className="px-3.5 py-2.5 border-t border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/30 space-y-2 shrink-0">
                 {allItemsOnSelectedTable.length > 0 && (
                   <div className="space-y-0.5 text-[11px] font-bold">
+                    <div className="flex items-center justify-between text-zinc-500 pb-1">
+                      <span>Discount</span>
+                      <select
+                        value={discountPercent}
+                        onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                        className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
+                      >
+                        {[0, 5, 10, 15, 20].map(val => (
+                          <option key={val} value={val}>{val}% Off</option>
+                        ))}
+                      </select>
+                    </div>
                     <div className="flex justify-between text-zinc-400">
                       <span>Subtotal</span>
                       <span className="font-mono">₹{selectedTableTax.subtotal.toFixed(0)}</span>
                     </div>
+                    {selectedTableTax.discountAmount > 0 && (
+                      <div className="flex justify-between text-rose-500">
+                        <span>Discount ({discountPercent}%)</span>
+                        <span className="font-mono">-₹{selectedTableTax.discountAmount.toFixed(0)}</span>
+                      </div>
+                    )}
                     {selectedTableTax.gstAmount > 0 && (
                       <div className="flex justify-between text-zinc-400">
                         <span>GST ({DEFAULT_GST_PERCENT}%)</span>

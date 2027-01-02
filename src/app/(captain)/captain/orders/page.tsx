@@ -64,6 +64,8 @@ interface Order {
 
 export default function GroupedBillsHistoryPage() {
   const { profile } = useAuth()
+  const isCaptainRole = profile?.role === 'captain'
+  const canManageBilling = profile?.role === 'admin' || profile?.role === 'manager'
   const [bills, setBills] = useState<Order[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -226,7 +228,7 @@ export default function GroupedBillsHistoryPage() {
   // Update item quantity directly inside active orders from details pane
   const handleUpdateItemQuantity = async (orderId: string, itemName: string, currentQty: number, change: number) => {
     const newQty = currentQty + change
-    if (!selectedBill) return
+    if (!selectedBill || isCaptainRole) return
 
     const oi = selectedBill.order_items.find(o => o.menu_items?.name === itemName)
     if (!oi) return
@@ -299,7 +301,7 @@ export default function GroupedBillsHistoryPage() {
 
   // Save changes & print
   const handleSaveAndPrintBill = async () => {
-    if (!profile?.restaurant_id || !selectedBill) return
+    if (!profile?.restaurant_id || !selectedBill || isCaptainRole) return
     setSavingBill(true)
 
     try {
@@ -716,8 +718,8 @@ export default function GroupedBillsHistoryPage() {
                         <span className="text-[9px] text-zinc-400 dark:text-zinc-500 font-medium">₹{item.price.toFixed(0)} each</span>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
-                        {/* Qty Adjusters (Only editable if active/unpaid) */}
-                        {(!selectedBill.payments || selectedBill.payments.length === 0) ? (
+                        {/* Qty Adjusters (Only editable by Manager/Admin on active/unpaid bills) */}
+                        {canManageBilling && (!selectedBill.payments || selectedBill.payments.length === 0) ? (
                           <div className="flex items-center bg-zinc-150/50 dark:bg-zinc-800 rounded-xl h-6 p-0.5 border border-zinc-200/50 dark:border-zinc-800/80">
                             <button
                               onClick={() => handleUpdateItemQuantity(selectedBill.id, item.name, item.quantity, -1)}
@@ -748,7 +750,8 @@ export default function GroupedBillsHistoryPage() {
                 </div>
               </div>
 
-              {/* Adjustments Dropdowns Row */}
+              {/* Adjustments Dropdowns Row (Manager/Admin only) */}
+              {canManageBilling && (
               <div className="grid grid-cols-4 gap-2 bg-zinc-50/50 dark:bg-zinc-900/40 p-2.5 rounded-2xl border border-zinc-150 dark:border-zinc-850">
                 {/* Discount */}
                 <div className="space-y-0.5">
@@ -806,6 +809,7 @@ export default function GroupedBillsHistoryPage() {
                   </select>
                 </div>
               </div>
+              )}
 
               {/* Checkout Computations Summary */}
               <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-100 dark:border-zinc-850/80 space-y-2 text-[10.5px] font-bold text-zinc-500 dark:text-zinc-400 shadow-inner">
@@ -843,8 +847,8 @@ export default function GroupedBillsHistoryPage() {
                 </div>
               </div>
 
-              {/* Payment Method Used */}
-              {selectedBill.payments && selectedBill.payments.length > 0 && (
+              {/* Payment Method Used (Manager/Admin only) */}
+              {canManageBilling && selectedBill.payments && selectedBill.payments.length > 0 && (
                 <div className="space-y-2">
                   <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest block px-1">Payment Method Used</span>
                   <div className="grid grid-cols-3 gap-2">
@@ -878,26 +882,28 @@ export default function GroupedBillsHistoryPage() {
                 disabled={savingBill}
                 className="flex-1 py-3 border border-zinc-200 dark:border-zinc-800 bg-background text-foreground hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-2xl text-xs font-bold cursor-pointer disabled:opacity-50 active:scale-95 transition-all"
               >
-                Cancel
+                {canManageBilling ? 'Cancel' : 'Close'}
               </button>
 
-              <button
-                onClick={handleSaveAndPrintBill}
-                disabled={savingBill}
-                className="flex-[2] py-3 bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 text-white font-black rounded-2xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/10 active:scale-[0.97] transition-all cursor-pointer disabled:opacity-50 text-center"
-              >
-                {savingBill ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    Updating...
-                  </>
-                ) : (
-                  <>
-                    <Printer className="w-4 h-4 text-white" />
-                    Save & Reprint
-                  </>
-                )}
-              </button>
+              {canManageBilling && (
+                <button
+                  onClick={handleSaveAndPrintBill}
+                  disabled={savingBill}
+                  className="flex-[2] py-3 bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 text-white font-black rounded-2xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/10 active:scale-[0.97] transition-all cursor-pointer disabled:opacity-50 text-center"
+                >
+                  {savingBill ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      Updating...
+                    </>
+                  ) : (
+                    <>
+                      <Printer className="w-4 h-4 text-white" />
+                      Save & Reprint
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
           </div>
